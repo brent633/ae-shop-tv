@@ -1,0 +1,42 @@
+# Reads today's schedule from ServiceTitan (read only), draws it and saves it, locked, on the "schedule" branch for the shop TV.
+# From 6 to 10 AM Eastern each run keeps checking every minute. The rest of the day it checks once per run, about every 5 minutes.
+name: Shop TV schedule
+on:
+  schedule:
+    - cron: '3-59/5 10-22 * * 1-6'
+    - cron: '41,51 9 * * 1-6'
+  workflow_dispatch:
+    inputs:
+      mode:
+        default: '--morning'
+concurrency:
+  group: schedule
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: write
+jobs:
+  draw:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      ST_APP_KEY: ${{ secrets.ST_APP_KEY }}
+      ST_CLIENT_ID: ${{ secrets.ST_CLIENT_ID }}
+      ST_CLIENT_SECRET: ${{ secrets.ST_CLIENT_SECRET }}
+      ST_TENANT_ID: ${{ secrets.ST_TENANT_ID }}
+      TOKEN: ${{ github.token }}
+      MODE: ${{ inputs.mode }}
+    steps:
+      - name: Skip nights and early mornings
+        id: t
+        run: h=$(TZ=America/New_York date +%-H); if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || { [ $h -ge 5 ] && [ $h -lt 18 ]; }; then echo go=1 >> $GITHUB_OUTPUT; fi
+      - if: steps.t.outputs.go
+        uses: actions/checkout@v4
+      - if: steps.t.outputs.go
+        run: pip install -q pynacl playwright && python3 schedule.py $MODE
+      # In the morning each run starts the next one, so the checks do not wait on GitHub's own timer.
+      - name: Keep going until 10 AM
+        if: always() && steps.t.outputs.go
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: h=$(TZ=America/New_York date +%-H); d=$(TZ=America/New_York date +%u); if [ $h -ge 6 ] && [ $h -lt 10 ] && [ $d -lt 7 ] && [ "$MODE" != "--once" ]; then sleep 20; gh workflow run schedule.yml -R "$GITHUB_REPOSITORY" -f mode=--morning; fi

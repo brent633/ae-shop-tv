@@ -1,0 +1,33 @@
+# Asks Google for the Air Excellence review count and saves it as reviews.json on the "reviews" branch.
+# The key is a GitHub secret. It is never printed or saved here.
+name: Google review count
+on:
+  schedule:
+    - cron: '7 6 * * *'
+    - cron: '7 7 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/reviews.yml']
+permissions:
+  contents: write
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Look up the count and save it
+        env:
+          KEY: ${{ secrets.GOOGLE_PLACES_KEY }}
+          TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          [ -n "$KEY" ] || { echo "The GOOGLE_PLACES_KEY secret is missing"; exit 1; }
+          code=$(curl -sS --retry 3 --max-time 30 -o /tmp/g.json -w '%{http_code}' -H "X-Goog-Api-Key: $KEY" -H 'X-Goog-FieldMask: id,userRatingCount,rating' https://places.googleapis.com/v1/places/ChIJCYz51_SPWYgRM1T5cGKs2cI)
+          [ "$code" = 200 ] || { echo "Google said $code"; jq -r '.error.status, .error.message' /tmp/g.json; exit 1; }
+          mkdir /tmp/out && cd /tmp/out
+          jq -e --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" 'select(.userRatingCount > 0) | {count: .userRatingCount, rating: .rating, checked: $t}' /tmp/g.json > reviews.json
+          cat reviews.json
+          git init -q -b reviews && git add reviews.json
+          git -c user.name=reviews -c user.email=noreply@github.com commit -q -m "Review count"
+          git push -q -f "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" reviews
